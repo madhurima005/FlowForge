@@ -1,0 +1,11 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import auth from './routes/auth.js';
+import workflows from './routes/workflows.js';
+import {protect,errorHandler} from './middleware/common.js';
+const app=express();const origin=process.env.CLIENT_URL||'http://localhost:5173';
+app.use(cors({origin,credentials:true}));app.use(express.json({limit:'256kb'}));app.use(cookieParser());
+app.use((req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method)&&req.get('origin')&&req.get('origin')!==origin)return res.status(403).json({message:'Origin not allowed'});next();});
+app.get('/health',(req,res)=>res.json({status:'ok'}));app.use('/api/auth',auth);app.get('/api/me',protect,(req,res)=>res.json(req.user));app.use('/api/workflows',workflows);app.use((req,res)=>res.status(404).json({message:'Not found'}));app.use(errorHandler);export default app;

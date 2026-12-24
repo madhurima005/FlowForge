@@ -1,0 +1,422 @@
+/* ==========================================
+   BUILDER LAYOUT
+========================================== */
+
+.builder-layout {
+    min-height: 100vh;
+
+    display: flex;
+    flex-direction: column;
+
+    background: #181b20;
+}
+
+.builder-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+
+    padding: 14px 20px;
+    min-height: 73px;
+
+    background: #272c34;
+    color: white;
+
+    border-bottom: 1px solid #3c424b;
+}
+
+.builder-heading {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.builder-heading h2 {
+    font-size: 17px;
+    font-weight: 600;
+}
+
+.builder-heading span {
+    display: block;
+
+    font-size: 11px;
+    color: #a0a8b5;
+
+    margin-top: 5px;
+}
+
+.builder-back {
+    display: grid;
+    place-items: center;
+
+    width: 35px;
+    height: 35px;
+
+    background: transparent;
+    border: 1px solid #454c57;
+
+    color: white;
+    border-radius: 4px;
+}
+
+.builder-back:hover {
+    background: #454c57;
+}
+
+.builder-actions {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.builder-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    padding: 11px 16px;
+
+    background: #3c424b;
+    color: white;
+
+    border: 1px solid #505762;
+    border-radius: 5px;
+
+    font-size: 14px;
+}
+
+.builder-button:hover {
+    background: #505762;
+}
+
+/* ==========================================
+   NOTIFICATIONS
+========================================== */
+
+.builder-notification {
+    padding: 11px 20px;
+
+    background: #e9f7ee;
+    color: #166534;
+
+    font-size: 13px;
+
+    overflow-wrap: anywhere;
+}
+
+.builder-notification.failed {
+    background: #fff1f0;
+    color: #b42318;
+}
+
+/* ==========================================
+   THREE-PANEL WORKSPACE
+========================================== */
+
+.builder-body {
+    display: grid;
+
+    grid-template-columns:
+        205px
+        minmax(0, 1fr)
+        285px;
+
+    flex: 1;
+
+    min-height: calc(100vh - 73px);
+}
+
+/* ==========================================
+   NODE PALETTE
+========================================== */
+
+.node-palette {
+    padding: 24px 15px;
+
+    background: #ffffff;
+
+    border-right: 1px solid #d9dde3;
+}
+
+.node-palette h3,
+.configuration-panel h3 {
+    font-size: 15px;
+    margin-bottom: 8px;
+}
+
+.node-palette p {
+    color: #626b78;
+
+    font-size: 12px;
+    margin-bottom: 24px;
+}
+
+.palette-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    width: 100%;
+
+    padding: 14px 12px;
+    margin-bottom: 10px;
+
+    background: #f3f4f6;
+    color: #181b20;
+
+    border: 1px solid #d9dde3;
+    border-radius: 5px;
+
+    text-align: left;
+    font-size: 13px;
+}
+
+.palette-item:hover {
+    background: #fff0e9;
+    border-color: #f05a28;
+}
+
+.palette-item svg {
+    color: #c63a10;
+}
+
+/* ==========================================
+   WORKFLOW CANVAS
+========================================== */
+
+.workflow-canvas {
+    position: relative;
+
+    min-width: 0;
+    min-height: 600px;
+
+    background: #181b20;
+}
+
+.canvas-empty {
+    position: absolute;
+
+    top: 50%;
+    left: 50%;
+
+    transform: translate(-50%, -50%);
+
+    font-size: 14px;
+    color: #a0a8b5;
+
+    text-align: center;
+    pointer-events: none;
+}
+
+/* React Flow nodes */
+
+.workflow-canvas .react-flow__node-default,
+.workflow-canvas .react-flow__node-input {
+    width: 160px;
+
+    padding: 15px;
+
+    border: 1px solid #596371;
+    border-radius: 5px;
+
+    color: #ffffff;
+    background: #2b313a;
+
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.workflow-canvas .react-flow__node-input {
+    border-color: #f05a28;
+}
+
+.workflow-canvas .react-flow__node.selected {
+    border-color: #f05a28;
+    box-shadow: 0 0 0 2px #f05a2833;
+}
+
+.workflow-canvas .react-flow__handle {
+    width: 9px;
+    height: 9px;
+
+    background: #f05a28;
+    border: 1px solid #181b20;
+}
+
+.workflow-canvas .react-flow__edge-path {
+    stroke: #929baa;
+    stroke-width: 1.5;
+}
+
+/* ==========================================
+   CONFIGURATION PANEL
+========================================== */
+
+.configuration-panel {
+    padding: 24px 18px;
+
+    background: #ffffff;
+
+    border-left: 1px solid #d9dde3;
+}
+
+.node-settings {
+    border: 0;
+
+    margin: 0;
+    padding: 0;
+
+    min-width: 0;
+}
+
+.selected-node-type {
+    display: inline-block;
+
+    margin: 12px 0 22px;
+    padding: 5px 9px;
+
+    border-radius: 4px;
+
+    color: #c63a10;
+    background: #fff0e9;
+
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.configuration-empty {
+    padding: 20px 0 35px;
+
+    font-size: 13px;
+    line-height: 1.7;
+
+    color: #626b78;
+}
+
+.configuration-panel textarea {
+    width: 100%;
+
+    padding: 12px;
+
+    border: 1px solid #d9dde3;
+    border-radius: 5px;
+
+    background: #f9fafb;
+    color: #181b20;
+
+    font-family: monospace;
+    font-size: 12px;
+
+    resize: vertical;
+    outline: none;
+}
+
+.configuration-panel textarea:focus {
+    border-color: #f05a28;
+}
+
+.configuration-panel small {
+    display: block;
+
+    margin-top: 9px;
+
+    color: #626b78;
+    font-size: 11px;
+    line-height: 1.6;
+}
+
+.remove-node-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    width: 100%;
+    padding: 11px;
+
+    background: #fff1f0;
+    color: #b42318;
+
+    border: 1px solid #f0c9c5;
+    border-radius: 5px;
+
+    font-size: 13px;
+}
+
+/* ==========================================
+   EXECUTION INPUT
+========================================== */
+
+.execution-input-panel {
+    border-top: 1px solid #d9dde3;
+
+    margin-top: 30px;
+    padding-top: 24px;
+}
+
+.execution-input-panel p {
+    margin-bottom: 16px;
+
+    color: #626b78;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+/* ==========================================
+   RESPONSIVE LAYOUT
+========================================== */
+
+@media (max-width: 1100px) {
+    .builder-body {
+        grid-template-columns:
+            165px
+            minmax(0, 1fr)
+            245px;
+    }
+
+    .node-palette,
+    .configuration-panel {
+        padding: 20px 12px;
+    }
+}
+
+@media (max-width: 750px) {
+    .builder-toolbar {
+        flex-wrap: wrap;
+    }
+
+    .builder-body {
+        grid-template-columns: 1fr;
+    }
+
+    .node-palette {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .node-palette h3,
+    .node-palette p {
+        width: 100%;
+        margin-bottom: 4px;
+    }
+
+    .palette-item {
+        width: auto;
+        margin: 0;
+        padding: 9px;
+    }
+
+    .workflow-canvas {
+        height: 500px;
+        min-height: 500px;
+    }
+
+    .configuration-panel {
+        padding: 24px 18px;
+    }
+}

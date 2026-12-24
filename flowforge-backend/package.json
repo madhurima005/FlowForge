@@ -1,0 +1,1 @@
+{"name":"flowforge-backend","version":"1.0.0","type":"module","scripts":{"start":"node src/server.js","dev":"node --watch src/server.js", "worker": "node src/workers/workflow.worker.js"},"dependencies":{"express":"^4.21.2","mongoose":"^8.9.0","ioredis":"^5.4.2","bcryptjs":"^2.4.3","cookie-parser":"^1.4.7","cors":"^2.8.5","dotenv":"^16.4.7","bullmq":"^5.34.0"}}
