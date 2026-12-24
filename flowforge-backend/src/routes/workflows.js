@@ -1,4 +1,6 @@
+import "dotenv/config";
 import { Router } from "express";
+import mongoose from "mongoose";
 
 import {
     Workflow,
@@ -7,7 +9,11 @@ import {
     TaskExecution
 } from "../models/index.js";
 
-import { wrap, protect, fail } from "../middleware/common.js";
+import {
+    wrap,
+    protect,
+    fail
+} from "../middleware/common.js";
 
 import { plan } from "../services/engine.js";
 
@@ -17,19 +23,42 @@ const r = Router();
 
 r.use(protect);
 
-// Helper Functions
+// ==========================================
+// CONFIGURATION
+// ==========================================
+
+const MAX_WORKFLOW_RESULTS = 100;
+
+const MAX_EXECUTION_RESULTS = 100;
+
+const JOB_RETENTION_SECONDS = 24 * 60 * 60;
+
+const MAX_RETAINED_JOBS = 100;
+
+// ==========================================
+// HELPER FUNCTIONS
+// ==========================================
+
+const validateId = (id) => {
+    if (!mongoose.isObjectIdOrHexString(id)) {
+        throw fail(400, "Invalid ID");
+    }
+};
 
 const owned = async (req) => {
-    const w = await Workflow.findOne({
+
+    validateId(req.params.id);
+
+    const workflow = await Workflow.findOne({
         _id: req.params.id,
         owner: req.user.id
     });
 
-    if (!w) {
+    if (!workflow) {
         throw fail(404, "Workflow not found");
     }
 
-    return w;
+    return workflow;
 };
 
 const fields = (body = {}, keys) =>
@@ -39,17 +68,27 @@ const fields = (body = {}, keys) =>
             .map(k => [k, body[k]])
     );
 
-const getVersion = async (w, n) => {
-    const v = await WorkflowVersion.findOne({
-        workflowId: w._id,
-        version: n
+const getVersion = async (workflow, version) => {
+
+    const versionNumber = Number(version);
+
+    if (
+        !Number.isSafeInteger(versionNumber) ||
+        versionNumber < 1
+    ) {
+        throw fail(400, "Invalid version number");
+    }
+
+    const result = await WorkflowVersion.findOne({
+        workflowId: workflow._id,
+        version: versionNumber
     });
 
-    if (!v) {
+    if (!result) {
         throw fail(404, "Version not found");
     }
 
-    return v;
+    return result;
 };
 
 // ==========================================
@@ -67,6 +106,7 @@ r.post("/", wrap(async (req, res) => {
             "nodes",
             "edges"
         ]),
+
         owner: req.user.id
     });
 
@@ -80,8 +120,8 @@ r.get("/", wrap(async (req, res) => {
     const workflows = await Workflow.find({
         owner: req.user.id
     })
-    .sort({ updatedAt: -1 })
-    .limit(100);
+        .sort({ updatedAt: -1 })
+        .limit(MAX_WORKFLOW_RESULTS);
 
     res.json(workflows);
 }));
@@ -90,19 +130,19 @@ r.get("/", wrap(async (req, res) => {
 
 r.get("/:id", wrap(async (req, res) => {
 
-    const w = await owned(req);
+    const workflow = await owned(req);
 
-    res.json(w);
+    res.json(workflow);
 }));
 
 // Update Workflow
 
 r.patch("/:id", wrap(async (req, res) => {
 
-    const w = await owned(req);
+    const workflow = await owned(req);
 
     Object.assign(
-        w,
+        workflow,
         fields(req.body, [
             "name",
             "description",
@@ -111,16 +151,30 @@ r.patch("/:id", wrap(async (req, res) => {
         ])
     );
 
-    res.json(await w.save());
+    res.json(await workflow.save());
 }));
 
 // Delete Workflow
 
 r.delete("/:id", wrap(async (req, res) => {
 
-    const w = await owned(req);
+    const workflow = await owned(req);
 
-    await w.deleteOne();
+    const activeExecution = await Execution.exists({
+        workflowId: workflow._id,
+        status: {
+            $in: ["queued", "running"]
+        }
+    });
+
+    if (activeExecution) {
+        throw fail(
+            409,
+            "Cannot delete a workflow with active executions"
+        );
+    }
+
+    await workflow.deleteOne();
 
     res.status(204).end();
 }));
@@ -133,43 +187,59 @@ r.delete("/:id", wrap(async (req, res) => {
 
 r.post("/:id/versions", wrap(async (req, res) => {
 
-    const w = await owned(req);
+    const workflow = await owned(req);
 
-    const updated = await Workflow.findOneAndUpdate(
-        {
-            _id: w._id,
-            owner: req.user.id
-        },
-        {
-            $inc: { latestVersion: 1 }
-        },
-        {
-            new: true
+    const version = await Workflow.db.transaction(
+        async (session) => {
+
+            const updated = await Workflow.findOneAndUpdate(
+                {
+                    _id: workflow._id,
+                    owner: req.user.id
+                },
+                {
+                    $inc: {
+                        latestVersion: 1
+                    }
+                },
+                {
+                    new: true,
+                    session
+                }
+            );
+
+            if (!updated) {
+                throw fail(404, "Workflow not found");
+            }
+
+            const [createdVersion] =
+                await WorkflowVersion.create(
+                    [
+                        {
+                            workflowId: updated._id,
+                            version: updated.latestVersion,
+                            nodes: updated.nodes,
+                            edges: updated.edges
+                        }
+                    ],
+                    { session }
+                );
+
+            return createdVersion;
         }
     );
 
-    if (!updated) {
-        throw fail(404, "Workflow not found");
-    }
-
-    const v = await WorkflowVersion.create({
-        workflowId: w._id,
-        version: updated.latestVersion,
-        nodes: updated.nodes,
-        edges: updated.edges
-    });
-
-    res.status(201).json(v);
+    res.status(201).json(version);
 }));
 
 // Get All Versions
 
 r.get("/:id/versions", wrap(async (req, res) => {
 
-    const w = await owned(req);
+    const workflow = await owned(req);
 
     const versions = await WorkflowVersion.find({
-        workflowId: w._id
+        workflowId: workflow._id
     }).sort({ version: -1 });
 
     res.json(versions);
@@ -181,14 +251,14 @@ r.get(
     "/:id/versions/:version",
     wrap(async (req, res) => {
 
-        const w = await owned(req);
+        const workflow = await owned(req);
 
-        const v = await getVersion(
-            w,
+        const version = await getVersion(
+            workflow,
             req.params.version
         );
 
-        res.json(v);
+        res.json(version);
     })
 );
 
@@ -198,31 +268,39 @@ r.patch(
     "/:id/versions/:version",
     wrap(async (req, res) => {
 
-        const w = await owned(req);
+        const workflow = await owned(req);
 
-        const v = await WorkflowVersion.findOneAndUpdate(
-            {
-                workflowId: w._id,
-                version: req.params.version,
-                status: "draft"
-            },
-            {
-                $set: fields(req.body, ["nodes", "edges"])
-            },
-            {
-                new: true,
-                runValidators: true
-            }
+        const existing = await getVersion(
+            workflow,
+            req.params.version
         );
 
-        if (!v) {
+        const version =
+            await WorkflowVersion.findOneAndUpdate(
+                {
+                    _id: existing._id,
+                    status: "draft"
+                },
+                {
+                    $set: fields(req.body, [
+                        "nodes",
+                        "edges"
+                    ])
+                },
+                {
+                    new: true,
+                    runValidators: true
+                }
+            );
+
+        if (!version) {
             throw fail(
                 409,
                 "Draft version not found or already published"
             );
         }
 
-        res.json(v);
+        res.json(version);
     })
 );
 
@@ -232,122 +310,207 @@ r.post(
     "/:id/versions/:version/publish",
     wrap(async (req, res) => {
 
-        const w = await owned(req);
+        const workflow = await owned(req);
 
-        const v = await getVersion(
-            w,
+        const version = await getVersion(
+            workflow,
             req.params.version
         );
 
-        if (
-            v.status === "published" ||
-            v.version <= w.publishedVersion
-        ) {
-            throw fail(
-                409,
-                "Version already published or outdated"
-            );
-        }
+        const publishedVersion =
+            await Workflow.db.transaction(
+                async (session) => {
 
-        plan(v.nodes, v.edges);
+                    const currentWorkflow =
+                        await Workflow.findOne({
+                            _id: workflow._id,
+                            owner: req.user.id
+                        }).session(session);
 
-        const frozen =
-            await WorkflowVersion.findOneAndUpdate(
-                {
-                    _id: v._id,
-                    status: "draft",
-                    updatedAt: v.updatedAt
-                },
-                {
-                    $set: { status: "published" }
-                },
-                {
-                    new: true
-                }
-            );
-
-        if (!frozen) {
-            throw fail(409, "Version changed; retry");
-        }
-
-        const updated =
-            await Workflow.findOneAndUpdate(
-                {
-                    _id: w._id,
-                    publishedVersion: { $lt: v.version }
-                },
-                {
-                    $set: {
-                        publishedVersion: v.version,
-                        status: "published"
+                    if (!currentWorkflow) {
+                        throw fail(
+                            404,
+                            "Workflow not found"
+                        );
                     }
-                },
-                {
-                    new: true
+
+                    const currentVersion =
+                        await WorkflowVersion.findOne({
+                            _id: version._id,
+                            workflowId: workflow._id
+                        }).session(session);
+
+                    if (!currentVersion) {
+                        throw fail(
+                            404,
+                            "Version not found"
+                        );
+                    }
+
+                    if (
+                        currentVersion.status === "published" ||
+                        currentVersion.version <=
+                            currentWorkflow.publishedVersion
+                    ) {
+                        throw fail(
+                            409,
+                            "Version already published or outdated"
+                        );
+                    }
+
+                    // Validate DAG before publishing
+
+                    plan(
+                        currentVersion.nodes,
+                        currentVersion.edges
+                    );
+
+                    const frozen =
+                        await WorkflowVersion.findOneAndUpdate(
+                            {
+                                _id: currentVersion._id,
+                                status: "draft",
+                                updatedAt:
+                                    currentVersion.updatedAt
+                            },
+                            {
+                                $set: {
+                                    status: "published"
+                                }
+                            },
+                            {
+                                new: true,
+                                session
+                            }
+                        );
+
+                    if (!frozen) {
+                        throw fail(
+                            409,
+                            "Version changed; retry"
+                        );
+                    }
+
+                    const updated =
+                        await Workflow.findOneAndUpdate(
+                            {
+                                _id: currentWorkflow._id,
+
+                                publishedVersion: {
+                                    $lt: currentVersion.version
+                                }
+                            },
+                            {
+                                $set: {
+                                    publishedVersion:
+                                        currentVersion.version,
+
+                                    status: "published"
+                                }
+                            },
+                            {
+                                new: true,
+                                session
+                            }
+                        );
+
+                    if (!updated) {
+                        throw fail(
+                            409,
+                            "A newer version was published"
+                        );
+                    }
+
+                    return frozen;
                 }
             );
 
-        if (!updated) {
-            throw fail(409, "A newer version was published");
-        }
-
-        res.json(frozen);
+        res.json(publishedVersion);
     })
 );
 
 // ==========================================
-// ASYNCHRONOUS WORKFLOW EXECUTION — NEW
+// ASYNCHRONOUS WORKFLOW EXECUTION
 // ==========================================
 
 r.post("/:id/execute", wrap(async (req, res) => {
 
-    const w = await owned(req);
+    const workflow = await owned(req);
 
-    if (!w.publishedVersion) {
-        throw fail(409, "Publish a version first");
+    if (!workflow.publishedVersion) {
+        throw fail(
+            409,
+            "Publish a version first"
+        );
     }
 
-    const v = await getVersion(
-        w,
-        w.publishedVersion
+    const version = await getVersion(
+        workflow,
+        workflow.publishedVersion
     );
 
-    if (v.status !== "published") {
-        throw fail(409, "Version not published");
+    if (version.status !== "published") {
+        throw fail(
+            409,
+            "Version not published"
+        );
     }
 
     // Validate workflow DAG
 
-    plan(v.nodes, v.edges);
+    plan(
+        version.nodes,
+        version.edges
+    );
 
-    // Create execution record in MongoDB
+    // Create execution record
 
     const execution = await Execution.create({
-        workflowId: w._id,
+        workflowId: workflow._id,
+
         owner: req.user.id,
-        version: v.version,
+
+        version: version.version,
+
         status: "queued",
+
         input: req.body?.input ?? {}
     });
 
     try {
 
-        // Add execution job to BullMQ
+        // Submit workflow to BullMQ
 
         await workflowQueue.add(
             "execute-workflow",
             {
-                executionId: execution._id.toString()
+                executionId:
+                    execution._id.toString()
             },
             {
-                jobId: execution._id.toString(),
-                attempts: 1
+                jobId:
+                    execution._id.toString(),
+
+                attempts: 1,
+
+                removeOnComplete: {
+                    age: JOB_RETENTION_SECONDS,
+                    count: MAX_RETAINED_JOBS
+                },
+
+                removeOnFail: {
+                    age: JOB_RETENTION_SECONDS,
+                    count: MAX_RETAINED_JOBS
+                }
             }
         );
 
     } catch (error) {
 
-        console.error("Queue submission error:", error.message);
+        console.error(
+            "[Queue] Submission error:",
+            error.message
+        );
 
         await Execution.updateOne(
             {
@@ -357,23 +520,28 @@ r.post("/:id/execute", wrap(async (req, res) => {
             {
                 $set: {
                     status: "failed",
-                    error: "Queue submission failed",
+
+                    error:
+                        "Queue submission could not be confirmed",
+
                     completedAt: new Date()
                 }
             }
         );
 
         return res.status(503).json({
-            message: "Could not confirm queue submission",
+            message:
+                "Could not confirm queue submission",
+
             executionId: execution._id
         });
     }
 
-    // Respond without waiting for execution
-
     return res.status(202).json({
         message: "Workflow execution queued",
+
         executionId: execution._id,
+
         status: "queued"
     });
 }));
@@ -382,18 +550,18 @@ r.post("/:id/execute", wrap(async (req, res) => {
 // EXECUTION HISTORY
 // ==========================================
 
-// Get All Executions of a Workflow
+// Get All Executions
 
 r.get("/:id/executions", wrap(async (req, res) => {
 
-    const w = await owned(req);
+    const workflow = await owned(req);
 
     const executions = await Execution.find({
-        workflowId: w._id,
+        workflowId: workflow._id,
         owner: req.user.id
     })
-    .sort({ createdAt: -1 })
-    .limit(100);
+        .sort({ createdAt: -1 })
+        .limit(MAX_EXECUTION_RESULTS);
 
     res.json(executions);
 }));
@@ -404,24 +572,31 @@ r.get(
     "/:id/executions/:executionId",
     wrap(async (req, res) => {
 
-        const w = await owned(req);
+        const workflow = await owned(req);
 
-        const e = await Execution.findOne({
+        validateId(req.params.executionId);
+
+        const execution = await Execution.findOne({
             _id: req.params.executionId,
-            workflowId: w._id,
+
+            workflowId: workflow._id,
+
             owner: req.user.id
         });
 
-        if (!e) {
-            throw fail(404, "Execution not found");
+        if (!execution) {
+            throw fail(
+                404,
+                "Execution not found"
+            );
         }
 
         const tasks = await TaskExecution.find({
-            executionId: e._id
+            executionId: execution._id
         }).sort({ createdAt: 1 });
 
         res.json({
-            execution: e,
+            execution,
             tasks
         });
     })

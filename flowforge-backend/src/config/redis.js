@@ -1,27 +1,37 @@
 import "dotenv/config";
 import Redis from "ioredis";
 
-const redis = new Redis(
-    process.env.REDIS_URL ||
-    "redis://127.0.0.1:6379",
-    {
-        maxRetriesPerRequest: 1,
+const redisUrl =
+    process.env.REDIS_URL || "redis://127.0.0.1:6379";
 
-        lazyConnect: true
-    }
-);
+if (
+    process.env.NODE_ENV === "production" &&
+    !process.env.REDIS_URL
+) {
+    throw new Error(
+        "REDIS_URL is required in production"
+    );
+}
 
-redis.on("connect", () => {
+const redis = new Redis(redisUrl, {
+    maxRetriesPerRequest: 1,
+    lazyConnect: true,
+    connectTimeout: 10000
+});
 
-    console.log("Session Redis connected");
+redis.on("ready", () => {
+    console.log("[Redis] Session Redis ready");
 });
 
 redis.on("error", (error) => {
-
     console.error(
-        "Session Redis error:",
+        "[Redis] Session Redis error:",
         error.message
     );
+});
+
+redis.on("reconnecting", () => {
+    console.warn("[Redis] Session Redis reconnecting");
 });
 
 export default redis;

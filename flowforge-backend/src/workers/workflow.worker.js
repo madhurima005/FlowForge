@@ -29,7 +29,6 @@ import {
     MAX_RECOVERY_COUNT
 } from "../services/lease.js";
 
-
 // ==========================================
 // WORKER CONFIGURATION
 // ==========================================
@@ -39,29 +38,36 @@ const concurrency = Number(
 );
 
 if (!Number.isInteger(concurrency) || concurrency < 1) {
-
     throw new Error(
         "Invalid WORKER_CONCURRENCY value"
     );
 }
 
-const workerId = createWorkerId();
+const DRAIN_DELAY = 30;
 
+const STALLED_INTERVAL = 60000;
+
+const MAX_LEASE_RECHECK_DELAY = 15000;
+
+const workerId = createWorkerId();
 
 // ==========================================
 // DATABASE CONNECTION
 // ==========================================
 
+if (!process.env.MONGO_URI) {
+    throw new Error("MONGO_URI is required");
+}
+
 await mongoose.connect(process.env.MONGO_URI);
 
-console.log("Worker connected to MongoDB");
+console.log("[Worker] Connected to MongoDB");
 
 const connection = createWorkerConnection();
 
-console.log("Worker concurrency:", concurrency);
+console.log("[Worker] Concurrency:", concurrency);
 
-console.log("Worker ID:", workerId);
-
+console.log("[Worker] ID:", workerId);
 
 // ==========================================
 // DEFER JOB UNTIL LEASE EXPIRES
@@ -72,27 +78,23 @@ async function deferJob(
     token,
     execution
 ) {
-
     const now = Date.now();
 
     const expiresAt = execution?.leaseExpiresAt
         ? new Date(execution.leaseExpiresAt).getTime()
         : now + 1000;
 
-
-    // Recheck within five seconds
-
     const retryAt = Math.max(
         now + 1000,
 
         Math.min(
             expiresAt + 200,
-            now + 5000
+            now + MAX_LEASE_RECHECK_DELAY
         )
     );
 
     console.log(
-        "Deferring workflow:",
+        "[Worker] Deferring workflow:",
         job.id
     );
 
@@ -103,7 +105,6 @@ async function deferJob(
 
     throw new DelayedError();
 }
-
 
 // ==========================================
 // HANDLE EXHAUSTED RECOVERY LIMIT
@@ -148,12 +149,9 @@ async function failAbandonedExecution(execution) {
                 { session }
             );
 
-
             if (result.matchedCount !== 1) {
-
                 return false;
             }
-
 
             // Mark unfinished tasks as failed
 
@@ -180,7 +178,6 @@ async function failAbandonedExecution(execution) {
     );
 }
 
-
 // ==========================================
 // WORKFLOW WORKER
 // ==========================================
@@ -191,7 +188,6 @@ const worker = new Worker(
     async (job, token) => {
 
         if (job.name !== "execute-workflow") {
-
             throw new Error(
                 "Unsupported job type"
             );
@@ -200,24 +196,22 @@ const worker = new Worker(
         const { executionId } = job.data;
 
         console.log(
-            "Processing execution:",
+            "[Worker] Processing execution:",
             executionId
         );
 
-
-        // ==================================
+        // ==========================================
         // NORMAL EXECUTION CLAIM
-        // ==================================
+        // ==========================================
 
         let execution = await claimExecution(
             executionId,
             workerId
         );
 
-
-        // ==================================
-        // RECOVER ABANDONED EXECUTION — NEW
-        // ==================================
+        // ==========================================
+        // RECOVER ABANDONED EXECUTION
+        // ==========================================
 
         if (!execution) {
 
@@ -227,10 +221,9 @@ const worker = new Worker(
             );
         }
 
-
-        // ==================================
+        // ==========================================
         // HANDLE UNAVAILABLE EXECUTION
-        // ==================================
+        // ==========================================
 
         if (!execution) {
 
@@ -238,12 +231,10 @@ const worker = new Worker(
                 await Execution.findById(executionId);
 
             if (!existing) {
-
                 throw new Error(
                     "Execution not found"
                 );
             }
-
 
             // Execution already completed
 
@@ -254,10 +245,10 @@ const worker = new Worker(
 
                     status: "completed",
 
-                    message: "Execution already completed"
+                    message:
+                        "Execution already completed"
                 };
             }
-
 
             // Execution already failed
 
@@ -268,7 +259,6 @@ const worker = new Worker(
                     "Workflow execution failed"
                 );
             }
-
 
             // Handle queued execution race
 
@@ -281,9 +271,7 @@ const worker = new Worker(
                 );
             }
 
-
             if (existing.status === "running") {
-
 
                 // Legacy executions without a lease
                 // cannot be recovered automatically
@@ -295,17 +283,14 @@ const worker = new Worker(
                     );
                 }
 
-
                 const leaseExpired =
                     new Date(
                         existing.leaseExpiresAt
                     ).getTime() <= Date.now();
 
-
                 const recoveryExhausted =
                     existing.recoveryCount >=
                     MAX_RECOVERY_COUNT;
-
 
                 // Recovery limit exhausted
 
@@ -327,7 +312,6 @@ const worker = new Worker(
                     }
                 }
 
-
                 // Another worker may still own execution
 
                 return deferJob(
@@ -342,26 +326,24 @@ const worker = new Worker(
             );
         }
 
-
         console.log(
-            "Execution claimed:",
+            "[Worker] Execution claimed:",
             executionId
         );
 
         console.log(
-            "Recovery count:",
+            "[Worker] Recovery count:",
             execution.recoveryCount ?? 0
         );
 
         console.log(
-            "Lease expires at:",
+            "[Worker] Lease expires at:",
             execution.leaseExpiresAt
         );
 
-
-        // ==================================
+        // ==========================================
         // START HEARTBEAT
-        // ==================================
+        // ==========================================
 
         const heartbeat = startHeartbeat(
             executionId,
@@ -369,19 +351,18 @@ const worker = new Worker(
             execution.claimToken
         );
 
-
         try {
-
 
             // Retrieve exact published version
 
-            const version = await WorkflowVersion.findOne({
-                workflowId: execution.workflowId,
+            const version =
+                await WorkflowVersion.findOne({
+                    workflowId: execution.workflowId,
 
-                version: execution.version,
+                    version: execution.version,
 
-                status: "published"
-            });
+                    status: "published"
+                });
 
             if (!version) {
 
@@ -390,13 +371,11 @@ const worker = new Worker(
                 );
             }
 
-
             heartbeat.signal.throwIfAborted();
 
-
-            // ==================================
+            // ==========================================
             // EXECUTE OR RESUME WORKFLOW
-            // ==================================
+            // ==========================================
 
             const result = await runExecution(
                 execution,
@@ -410,7 +389,6 @@ const worker = new Worker(
                 }
             );
 
-
             if (result.status === "failed") {
 
                 throw new Error(
@@ -419,14 +397,12 @@ const worker = new Worker(
                 );
             }
 
-
             if (result.status !== "completed") {
 
                 throw new Error(
                     "Unexpected execution status"
                 );
             }
-
 
             return {
                 executionId,
@@ -437,13 +413,11 @@ const worker = new Worker(
                     result.recoveryCount ?? 0
             };
 
-
         } catch (error) {
 
-
-            // ==================================
+            // ==========================================
             // HANDLE OWNERSHIP LOSS
-            // ==================================
+            // ==========================================
 
             if (
                 error instanceof LeaseLostError ||
@@ -451,7 +425,7 @@ const worker = new Worker(
             ) {
 
                 console.warn(
-                    "Worker lost execution ownership:",
+                    "[Worker] Lost execution ownership:",
                     executionId
                 );
 
@@ -459,7 +433,6 @@ const worker = new Worker(
 
                 const existing =
                     await Execution.findById(executionId);
-
 
                 // Another worker may have completed it
 
@@ -472,7 +445,6 @@ const worker = new Worker(
                     };
                 }
 
-
                 if (existing?.status === "failed") {
 
                     throw new Error(
@@ -480,7 +452,6 @@ const worker = new Worker(
                         "Workflow execution failed"
                     );
                 }
-
 
                 // Retry after current lease expires
 
@@ -499,10 +470,9 @@ const worker = new Worker(
                 throw error;
             }
 
-
-            // ==================================
+            // ==========================================
             // OWNERSHIP-AWARE FAILURE UPDATE
-            // ==================================
+            // ==========================================
 
             await Execution.updateOne(
                 {
@@ -531,107 +501,158 @@ const worker = new Worker(
 
             throw error;
 
-
         } finally {
 
             await heartbeat.stop();
 
             console.log(
-                "Heartbeat stopped:",
+                "[Worker] Heartbeat stopped:",
                 executionId
             );
         }
     },
 
-
-    // ==================================
+    // ==========================================
     // WORKER OPTIONS
-    // ==================================
+    // ==========================================
 
     {
         connection,
 
         concurrency,
 
-        maxStalledCount: 2
+        maxStalledCount: 2,
+
+        // Reduce idle Redis polling
+        // Measured in seconds
+
+        drainDelay: DRAIN_DELAY,
+
+        // Reduce stalled-job check frequency
+        // Measured in milliseconds
+
+        stalledInterval: STALLED_INTERVAL
     }
 );
-
 
 // ==========================================
 // WORKER EVENTS
 // ==========================================
 
-worker.on("active", job => {
+worker.on("ready", () => {
 
     console.log(
-        "Workflow active:",
-        job.id
+        "[Worker] BullMQ connection ready"
     );
 });
 
+worker.on("active", job => {
+
+    console.log(
+        "[Worker] Workflow active:",
+        job.id
+    );
+});
 
 worker.on("stalled", jobId => {
 
     console.warn(
-        "Stalled workflow detected:",
+        "[Worker] Stalled workflow detected:",
         jobId
     );
 });
 
-
 worker.on("completed", job => {
 
     console.log(
-        "Workflow completed:",
+        "[Worker] Workflow completed:",
         job.id
     );
 });
 
-
 worker.on("failed", (job, error) => {
 
     console.error(
-        "Workflow failed:",
+        "[Worker] Workflow failed:",
         job?.id,
         error.message
     );
 });
 
-
 worker.on("error", error => {
 
     console.error(
-        "Worker error:",
+        "[Worker] Error:",
         error.message
     );
 });
-
 
 // ==========================================
 // GRACEFUL SHUTDOWN
 // ==========================================
 
+let isShuttingDown = false;
+
 async function shutdown() {
 
-    console.log("Shutting down worker...");
+    if (isShuttingDown) {
+        return;
+    }
 
-    await worker.close();
+    isShuttingDown = true;
 
-    await connection.quit();
+    console.log(
+        "[Worker] Shutting down..."
+    );
 
-    await mongoose.disconnect();
+    try {
+
+        await worker.close();
+
+        await connection.quit();
+
+        await mongoose.disconnect();
+
+        console.log(
+            "[Worker] Shutdown completed"
+        );
+
+        process.exit(0);
+
+    } catch (error) {
+
+        console.error(
+            "[Worker] Shutdown failed:",
+            error.message
+        );
+
+        process.exit(1);
+    }
 }
 
 process.once("SIGINT", shutdown);
 
 process.once("SIGTERM", shutdown);
 
-
 // ==========================================
 // WORKER STARTUP
 // ==========================================
 
-console.log("Workflow worker is running");
+console.log("[Worker] Workflow worker started");
 
-console.log("Worker process ID:", process.pid);
+console.log(
+    "[Worker] Process ID:",
+    process.pid
+);
+
+console.log(
+    "[Worker] Idle drain delay:",
+    DRAIN_DELAY,
+    "seconds"
+);
+
+console.log(
+    "[Worker] Stalled check interval:",
+    STALLED_INTERVAL,
+    "milliseconds"
+);
